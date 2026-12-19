@@ -2,7 +2,7 @@ name: Auto Renew Bot-hosting
 
 on:
   schedule:
-    - cron: '00 22 */2 * *' # 每天UTC 1点 (北京时间9点, 一般都会推迟),自行根据服务到期时间调整
+    - cron: '00 22 */2 * *' # 北京时间每两天 06:00，请根据服务到期时间调整
   workflow_dispatch:
 
 jobs:
@@ -23,16 +23,43 @@ jobs:
       - name: 🛠️ 安装系统依赖和 Python 依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11-utils xdotool scrot fonts-noto-cjk jq wget
+          sudo apt-get install -y xvfb x11-utils xdotool scrot fonts-noto-cjk jq wget openvpn
           pip install seleniumbase requests
           seleniumbase install chromedriver
 
-      - name: ⚙ 设置代理 (sing-box)
-        continue-on-error: true
+      - name: 🔗 连接 OpenVPN (家宽IP)
         env:
-          NODE_LINK: ${{ secrets.NODE_LINK }}
+          OVPN_CONFIG: ${{ secrets.OVPN_CONFIG }}
         run: |
-          bash <(wget -qO- https://main.ssss.nyc.mn/setup_proxy.sh)
+          if [ -z "$OVPN_CONFIG" ]; then
+            echo "❌ 未配置 OVPN_CONFIG Secret"
+            exit 1
+          fi
+          # 兼容 base64 与明文两种存法
+          if echo "$OVPN_CONFIG" | base64 -d > /tmp/bot_hosting.ovpn 2>/dev/null && grep -Eq 'client|remote ' /tmp/bot_hosting.ovpn; then
+            echo "✅ OVPN_CONFIG 识别为 base64"
+          else
+            printf '%s' "$OVPN_CONFIG" > /tmp/bot_hosting.ovpn
+            echo "✅ OVPN_CONFIG 识别为明文"
+          fi
+          chmod 600 /tmp/bot_hosting.ovpn
+          sudo mkdir -p /etc/openvpn/client
+          sudo cp /tmp/bot_hosting.ovpn /etc/openvpn/client/bot_hosting.conf
+          sudo openvpn --config /etc/openvpn/client/bot_hosting.conf --daemon --script-security 2
+          # 等待 tun0 建立且路由生效
+          for i in $(seq 1 30); do
+            if ip link show tun0 >/dev/null 2>&1; then
+              echo "✅ OpenVPN 已连接 (tun0)"
+              break
+            fi
+            sleep 2
+          done
+          ip addr show tun0 || { echo "❌ OpenVPN 连接失败"; exit 1; }
+          sleep 3
+
+      - name: 🔍 验证出口IP
+        run: |
+          echo "🌐 当前出口IP: $(curl -s --max-time 15 https://api.ip.sb/ip)"
 
       - name: 🚀 运行续期脚本
         env:
@@ -46,11 +73,11 @@ jobs:
       - name: 🧽 清理进程和临时文件
         if: always()
         run: |
-          pkill -f sing-box || true
+          sudo pkill -x openvpn || true
           pkill -f chromedriver || true
           pkill -f chrome || true
           pkill -f Xvfb || true
-          rm -f sing-box sing-box-config.json sing-box.log
+          rm -f /tmp/bot_hosting.ovpn
 
       - name: 🧹 清理旧的工作流运行记录
         if: always()
