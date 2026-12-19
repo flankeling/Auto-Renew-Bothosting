@@ -23,30 +23,29 @@ jobs:
       - name: 🛠️ 安装系统依赖和 Python 依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11-utils xdotool scrot fonts-noto-cjk jq wget openvpn
+          sudo apt-get install -y xvfb x11-utils xdotool scrot fonts-noto-cjk jq wget curl openvpn
           pip install seleniumbase requests
           seleniumbase install chromedriver
 
-      - name: 🔗 连接 OpenVPN (家宽IP)
+      - name: 🔗 拉取家宽 OpenVPN 配置并连接
         env:
-          OVPN_CONFIG: ${{ secrets.OVPN_CONFIG }}
+          OVPN_URL: ${{ secrets.OVPN_URL }}
         run: |
-          if [ -z "$OVPN_CONFIG" ]; then
-            echo "❌ 未配置 OVPN_CONFIG Secret"
+          if [ -z "$OVPN_URL" ]; then
+            echo "❌ 未配置 OVPN_URL Secret"
             exit 1
           fi
-          # 兼容 base64 与明文两种存法
-          if echo "$OVPN_CONFIG" | base64 -d > /tmp/bot_hosting.ovpn 2>/dev/null && grep -Eq 'client|remote ' /tmp/bot_hosting.ovpn; then
-            echo "✅ OVPN_CONFIG 识别为 base64"
-          else
-            printf '%s' "$OVPN_CONFIG" > /tmp/bot_hosting.ovpn
-            echo "✅ OVPN_CONFIG 识别为明文"
-          fi
-          chmod 600 /tmp/bot_hosting.ovpn
+          curl -fsSL "$OVPN_URL" -o /tmp/bot_hosting.ovpn
+          grep -q '^client' /tmp/bot_hosting.ovpn || { echo "❌ ovpn 配置无效"; exit 1; }
+          echo "📄 配置已拉取, remote: $(grep '^remote ' /tmp/bot_hosting.ovpn)"
+          # 配置里 auth-user-pass 未内嵌账号, 生成认证文件 (凭据来自Secrets)
+          printf '%s\n%s\n' "$OVPN_USER" "$OVPN_PASS" > /tmp/ovpn_auth.txt
+          chmod 600 /tmp/ovpn_auth.txt /tmp/bot_hosting.ovpn
           sudo mkdir -p /etc/openvpn/client
           sudo cp /tmp/bot_hosting.ovpn /etc/openvpn/client/bot_hosting.conf
+          sudo cp /tmp/ovpn_auth.txt /etc/openvpn/client/ovpn_auth.txt
+          sudo sed -i 's|^auth-user-pass$|auth-user-pass /etc/openvpn/client/ovpn_auth.txt|' /etc/openvpn/client/bot_hosting.conf
           sudo openvpn --config /etc/openvpn/client/bot_hosting.conf --daemon --script-security 2
-          # 等待 tun0 建立且路由生效
           for i in $(seq 1 30); do
             if ip link show tun0 >/dev/null 2>&1; then
               echo "✅ OpenVPN 已连接 (tun0)"
@@ -77,7 +76,7 @@ jobs:
           pkill -f chromedriver || true
           pkill -f chrome || true
           pkill -f Xvfb || true
-          rm -f /tmp/bot_hosting.ovpn
+          rm -f /tmp/bot_hosting.ovpn /tmp/ovpn_auth.txt
 
       - name: 🧹 清理旧的工作流运行记录
         if: always()
