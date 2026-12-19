@@ -145,7 +145,7 @@ jobs:
           pkill -f chromedriver || true
           pkill -f chrome || true
           pkill -f Xvfb || true
-          rm -f /tmp/base.ovpn /tmp/try.ovpn /tmp/ovpn_auth.txt /tmp/alive_nodes.txt /tmp/ovpn_*.log
+          sudo rm -f /tmp/base.ovpn /tmp/try.ovpn /tmp/ovpn_auth.txt /tmp/alive_nodes.txt /tmp/ovpn_*.log || true
 
       - name: 🧹 清理旧的工作流运行记录
         if: always()
