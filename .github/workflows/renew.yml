@@ -71,11 +71,11 @@ jobs:
           rank = {'JP': 0, 'KR': 1, 'TH': 2, 'VN': 3}
           # udp 无法 TCP 测活, 全部作为候选; tcp 仅保留测活通过
           cand = list(udp_nodes) + list(tcp_alive)
-          cand.sort(key=lambda n: (rank.get(n[3], 9), 0 if n[2] == 'udp' else 1))
+          cand.sort(key=lambda n: (0 if n[2] == 'udp' else 1, rank.get(n[3], 9)))
           if not cand:
               print('❌ 无候选节点,退出')
               raise SystemExit(1)
-          print(f'🎯 候选 {len(cand)} 个(JP优先, 同国 udp 优先):')
+          print(f'🎯 候选 {len(cand)} 个(UDP优先, 国家次之):')
           for idx, n in enumerate(cand, 1):
               print(f'   #{idx} {n[2]} {n[3]} {n[0].rsplit(".", 1)[0]}.x:{n[1]}')
           with open('/tmp/alive_nodes.txt', 'w') as f:
