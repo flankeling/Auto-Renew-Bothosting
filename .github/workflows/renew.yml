@@ -34,7 +34,7 @@ jobs:
             sudo chmod 600 /dev/net/tun
           fi
 
-      - name: 🔍 拉取家宽节点并并发测活
+      - name: 🔍 拉取家宽节点并筛选(tcp 测活, udp 直连尝试)
         env:
           HOMEIP_URL: ${{ secrets.HOMEIP_URL }}
         run: |
@@ -45,13 +45,15 @@ jobs:
           for line in text.splitlines():
               m = re.match(r'\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)\s+(\w+)\s+(\w+)', line)
               if m:
-                  nodes.append((m.group(1), int(m.group(2)), m.group(4)))
-          print(f'📋 拉取到 {len(nodes)} 个节点(数量动态)')
+                  nodes.append((m.group(1), int(m.group(2)), m.group(3).lower(), m.group(4).upper()))
+          tcp_nodes = [n for n in nodes if n[2] == 'tcp']
+          udp_nodes = [n for n in nodes if n[2] == 'udp']
+          print(f'📋 拉取到 {len(nodes)} 个节点: tcp {len(tcp_nodes)} / udp {len(udp_nodes)}')
 
           def probe(node):
-              ip, port, cc = node
+              ip, port, proto, cc = node
               s = socket.socket()
-              s.settimeout(6)
+              s.settimeout(5)
               try:
                   s.connect((ip, port))
                   return (True, node)
@@ -62,23 +64,26 @@ jobs:
                   except Exception: pass
 
           with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
-              results = list(ex.map(probe, nodes))
-          alive = [n for ok, n in results if ok]
-          print(f'✅ TCP 可达 {len(alive)}/{len(nodes)}')
-          for n in alive:
-              print(f'   {n[0]}:{n[1]} {n[2]}')
-          if not alive:
-              print('❌ 无可达节点,退出')
+              results = list(ex.map(probe, tcp_nodes))
+          tcp_alive = [n for ok, n in results if ok]
+          print(f'✅ TCP 测活通过 {len(tcp_alive)}/{len(tcp_nodes)}')
+
+          rank = {'JP': 0, 'KR': 1, 'TH': 2, 'VN': 3}
+          # udp 无法 TCP 测活, 全部作为候选; tcp 仅保留测活通过
+          cand = list(udp_nodes) + list(tcp_alive)
+          cand.sort(key=lambda n: (rank.get(n[3], 9), 0 if n[2] == 'udp' else 1))
+          if not cand:
+              print('❌ 无候选节点,退出')
               raise SystemExit(1)
-          # JP 优先,其次 KR,其余
-          rank = {'JP': 0, 'KR': 1, 'VN': 2}
-          alive.sort(key=lambda n: (rank.get(n[2].upper(), 9), n[0]))
+          print(f'🎯 候选 {len(cand)} 个(JP优先, 同国 udp 优先):')
+          for idx, n in enumerate(cand, 1):
+              print(f'   #{idx} {n[2]} {n[3]} {n[0].rsplit(".", 1)[0]}.x:{n[1]}')
           with open('/tmp/alive_nodes.txt', 'w') as f:
-              for n in alive:
-                  f.write(f'{n[0]}:{n[1]}\n')
+              for n in cand:
+                  f.write(f'{n[0]} {n[1]} {n[2]} {n[3]}\n')
           PYEOF
 
-      - name: 🔗 逐个尝试 OpenVPN 连接(自动跳过失效节点)
+      - name: 🔗 逐个尝试 OpenVPN 连接(按节点协议 tcp/udp, 自动跳过失效节点)
         env:
           OVPN_URL: ${{ secrets.OVPN_URL }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
@@ -91,22 +96,24 @@ jobs:
           orig_ip=$(curl -s --max-time 10 https://api.ip.sb/ip || true)
           echo "🌐 原始出口IP: $orig_ip"
           connected=0
-          while read -r node; do
-            ip=${node%:*}; port=${node##*:}
-            echo "🔌 尝试 $ip:$port"
-            # 基于模板替换 remote 为当前节点,注入 auth 文件,强制全局路由
-            sed -e "s|^remote .*|remote $ip $port|" \
+          while read -r ip port proto cc; do
+            [ -z "$ip" ] && continue
+            masked="${ip%.*}.x"
+            echo "🔌 尝试 $proto/$cc $masked:$port"
+            # 按节点协议替换 proto 与 remote, 注入 auth 文件, 强制全局路由
+            sed -e "s|^proto .*|proto $proto|" \
+                -e "s|^remote .*|remote $ip $port|" \
                 -e 's|^auth-user-pass$|auth-user-pass /tmp/ovpn_auth.txt|' \
                 /tmp/base.ovpn > /tmp/try.ovpn
             echo 'redirect-gateway def1' >> /tmp/try.ovpn
             sudo openvpn --config /tmp/try.ovpn --dev tun0 --script-security 2 \
-                 --log /tmp/ovpn_$ip.log --verb 3 --daemon
-            for i in $(seq 1 20); do
+                 --log /tmp/ovpn_try.log --verb 3 --daemon
+            for i in $(seq 1 12); do
               if ip link show tun0 >/dev/null 2>&1; then
                 sleep 2
-                new_ip=$(curl -s --max-time 8 https://api.ip.sb/ip || true)
+                new_ip=$(curl -s --max-time 6 https://api.ip.sb/ip || true)
                 if [ -n "$new_ip" ] && [ "$new_ip" != "$orig_ip" ]; then
-                  echo "✅ 已连接 $ip:$port 出口IP: $new_ip"
+                  echo "✅ 已连接 $proto $masked:$port 出口IP变化: $new_ip"
                   connected=1
                   break
                 fi
@@ -114,8 +121,8 @@ jobs:
               sleep 1
             done
             if [ "$connected" = "1" ]; then break; fi
-            echo "❌ $ip:$port 失败,日志尾部:"
-            tail -12 /tmp/ovpn_$ip.log 2>/dev/null || true
+            echo "❌ $proto $masked:$port 失败,日志尾部:"
+            tail -8 /tmp/ovpn_try.log 2>/dev/null || true
             sudo pkill -x openvpn || true
             sudo ip link delete tun0 2>/dev/null || true
             sleep 2
