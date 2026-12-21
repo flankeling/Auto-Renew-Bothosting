@@ -114,11 +114,15 @@ jobs:
         run: |
           curl -fsSL "$OVPN_URL" -o /tmp/base.ovpn
           grep -q '^client' /tmp/base.ovpn || { echo "❌ ovpn 配置无效"; exit 1; }
-          # OpenVPN 认证凭据从 Secrets 读取(未配置时回退默认)
-          printf '%s\n%s\n' "${OVPN_USER:?missing}" "${OVPN_PASS:?missing}" > /tmp/ovpn_auth.txt
+          # OpenVPN 认证凭据仅从 Secrets 读取, 不在仓库保留任何默认值
+          : "${OVPN_USER:?缺少 Secret: OVPN_USER}"
+          : "${OVPN_PASS:?缺少 Secret: OVPN_PASS}"
+          printf '%s\n%s\n' "$OVPN_USER" "$OVPN_PASS" > /tmp/ovpn_auth.txt
           chmod 600 /tmp/ovpn_auth.txt
+          # 公开仓库日志脱敏: IP 只保留前三段
+          mask() { sed -E 's/\b([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\.[0-9]{1,3}\b/\1.x/g'; }
           orig_ip=$(curl -s --max-time 10 https://api.ip.sb/ip || true)
-          echo "🌐 原始出口IP: $orig_ip"
+          echo "🌐 原始出口IP: $(printf '%s' "$orig_ip" | mask)"
           connected=0
           while read -r ip port proto cc; do
             [ -z "$ip" ] && continue
@@ -137,7 +141,7 @@ jobs:
                 sleep 2
                 new_ip=$(curl -s --max-time 6 https://api.ip.sb/ip || true)
                 if [ -n "$new_ip" ] && [ "$new_ip" != "$orig_ip" ]; then
-                  echo "✅ 已连接 $proto $masked:$port 出口IP变化: $new_ip"
+                  echo "✅ 已连接 $proto $masked:$port 出口IP变化: $(printf '%s' "$new_ip" | mask)"
                   connected=1
                   break
                 fi
@@ -146,7 +150,7 @@ jobs:
             done
             if [ "$connected" = "1" ]; then break; fi
             echo "❌ $proto $masked:$port 失败,日志尾部:"
-            tail -8 /tmp/ovpn_try.log 2>/dev/null || true
+            tail -8 /tmp/ovpn_try.log 2>/dev/null | mask || true
             sudo pkill -x openvpn || true
             sudo ip link delete tun0 2>/dev/null || true
             sleep 2
@@ -160,7 +164,7 @@ jobs:
             exit 1
           fi
           sleep 3
-          echo "🌐 最终出口IP: $(curl -s --max-time 15 https://api.ip.sb/ip)"
+          echo "🌐 最终出口IP: $(curl -s --max-time 15 https://api.ip.sb/ip | mask)"
 
       - name: 🚀 运行续期脚本
         env:
@@ -192,7 +196,7 @@ jobs:
           pkill -f chromedriver || true
           pkill -f chrome || true
           pkill -f Xvfb || true
-          sudo rm -f /tmp/base.ovpn /tmp/try.ovpn /tmp/ovpn_auth.txt /tmp/alive_nodes.txt /tmp/ovpn_*.log || true
+          sudo rm -f /tmp/base.ovpn /tmp/try.ovpn /tmp/ovpn_auth.txt /tmp/alive_nodes.txt /tmp/ovpn_*.log /tmp/tg_resp.json || true
 
       - name: 🧹 清理旧的工作流运行记录
         if: always()

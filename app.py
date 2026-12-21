@@ -376,7 +376,10 @@ def main():
     with SB(**sb_kwargs) as sb:
         try:
             ip = get_current_ip(PROXY_SERVER if IS_PROXY else "")
-            print(f"📍 当前出口IP: {ip}")
+            # 公开日志脱敏: 出口 IP 只保留前三段
+            parts = ip.split('.')
+            shown = '.'.join(parts[:3]) + '.x' if len(parts) == 4 else ip
+            print(f"📍 当前出口IP: {shown}")
         except Exception as e:
             print(f"⚠️ 获取出口 IP 失败: {e}")
 

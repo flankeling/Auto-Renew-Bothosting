@@ -16,9 +16,14 @@
 |---------------------|----------|---------------------------------------------------|
 | EMAIL              | ✅ 必填  | 登录和通知使用的Email,必须填写                          |
 | PASSWORD           | ✅ 必填  | 登录密码,必填,在控制台右上角头像里去设置                 |
-| NODE_LINK          | ❌ 可选  | 代理链接（如 vless:// vmess:// trojan:// hysteria2:// tuic:// anytls:// socks5:// )|
 | TG_BOT_TOKEN       | ❌ 可选  | Telegram Bot Token（用于发送通知）                      |
 | TG_CHAT_ID         | ❌ 可选  | Telegram Chat ID（接收通知的用户或群组 ID）              |
+| HOMEIP_URL         | ✅ 必填  | 家宽节点列表地址（`IP:PORT proto CC purity=NN grade=X`）   |
+| OVPN_URL           | ✅ 必填  | OpenVPN 基础配置地址（脚本会按候选节点替换 remote 与 proto）      |
+| OVPN_USER          | ✅ 必填  | OpenVPN 认证用户名（脚本不内置默认值，缺失会直接报错）             |
+| OVPN_PASS          | ✅ 必填  | OpenVPN 认证密码（脚本不内置默认值，缺失会直接报错）               |
+
+> 凭据只放 Secrets，不要写进仓库文件或提交历史；公开仓库的 Actions 日志会自动脱敏密钥，脚本内也对出口 IP 做前三段脱敏。
 
 ━━━━━━━━━━━━━━━━━━━━━━
 
@@ -32,7 +37,7 @@
 
 ## 注意事项
 * 必填变量必须要填写
-* NODE_LINK支持的代理协议有：vmess,vless,hysteria2,tuic,anytls,socks5等
+* 节点与协议由 `HOMEIP_URL` 列表动态选择：优先 TCP、同协议按纯净度(purity)降序、国家 JP>KR>TH>VN，逐个尝试直到连通
 * 自动续期不代表可以无底线的薅羊毛,不建议多账号
 * cron运行时间不一定准确,得根据实际到期时间修改,可在设置里暂停actions功能再开启
 
