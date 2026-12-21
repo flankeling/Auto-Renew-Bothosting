@@ -366,7 +366,12 @@ def main():
         print(f"🔗 挂载代理: {PROXY_SERVER}")
         sb_kwargs["proxy"] = PROXY_SERVER
     else:
-        print("🍭 未使用代理，直连访问")
+        # 未配置 HTTP 代理时，检查是否由 OpenVPN 虚拟网卡接管全局流量
+        tun_up = any(os.path.exists(f"/sys/class/net/{n}") for n in ("tun0", "tun1", "tun"))
+        if tun_up:
+            print("🍭 未配置 HTTP 代理，流量已由 OpenVPN 虚拟网卡接管(TUN 全局路由)")
+        else:
+            print("🍭 未配置代理，且未检测到 TUN 网卡，当前为直连访问")
 
     with SB(**sb_kwargs) as sb:
         try:
