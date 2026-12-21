@@ -34,7 +34,7 @@ jobs:
             sudo chmod 600 /dev/net/tun
           fi
 
-      - name: 🔍 拉取家宽节点并筛选(TCP优先, 干净值优先, 连通即止)
+      - name: 🔍 拉取家宽节点并筛选(TCP优先, 纯净度优先, 连通即止)
         env:
           HOMEIP_URL: ${{ secrets.HOMEIP_URL }}
           OVPN_URL: ${{ secrets.OVPN_URL }}
@@ -45,11 +45,14 @@ jobs:
           try:
               text = requests.get(os.environ['HOMEIP_URL'], timeout=30).text
               for idx, line in enumerate(text.splitlines(), 1):
-                  # 第 4 列可选为干净值；当前列表无该列时，用行号越靠前=越干净
-                  m = re.match(r'\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)\s+(\w+)\s+(\w+)(?:\s+([\d.]+))?', line)
+                  # 新格式: IP:PORT proto CC purity=NN grade=X；兼容旧格式(无 purity 时用行号)
+                  m = re.match(r'\s*(\d{1,3}(?:\.\d{1,3}){3}):(\d+)\s+(\w+)\s+(\w+)', line)
                   if m:
-                      score = float(m.group(5)) if m.group(5) else -idx
-                      nodes.append((m.group(1), int(m.group(2)), m.group(3).lower(), m.group(4).upper(), score))
+                      pm = re.search(r'purity=(\d+)', line, re.I)
+                      gm = re.search(r'grade=([A-Za-z])', line, re.I)
+                      score = float(pm.group(1)) if pm else -idx
+                      grade = gm.group(1).upper() if gm else ''
+                      nodes.append((m.group(1), int(m.group(2)), m.group(3).lower(), m.group(4).upper(), score, grade))
               print(f'📋 从节点列表拉取到 {len(nodes)} 个节点')
           except Exception as e:
               print(f'⚠️ 节点列表拉取失败: {e}')
@@ -63,13 +66,13 @@ jobs:
                   print('❌ OVPN 配置中未找到 remote')
                   raise SystemExit(1)
               proto = pm.group(1).lower() if pm else 'tcp'
-              nodes.append((rm.group(1), int(rm.group(2)), proto, 'JP', 0))
+              nodes.append((rm.group(1), int(rm.group(2)), proto, 'JP', 0, ''))
           tcp_nodes = [n for n in nodes if n[2] == 'tcp']
           udp_nodes = [n for n in nodes if n[2] == 'udp']
           print(f'📋 最终候选源: {len(nodes)} 个节点: tcp {len(tcp_nodes)} / udp {len(udp_nodes)}')
 
           def probe(node):
-              ip, port, proto, cc, score = node
+              ip, port, proto, cc, score, grade = node
               s = socket.socket()
               s.settimeout(5)
               try:
@@ -93,9 +96,9 @@ jobs:
           if not cand:
               print('❌ 无候选节点,退出')
               raise SystemExit(1)
-          print(f'🎯 候选 {len(cand)} 个(TCP优先, 干净值降序, 国家次之):')
+          print(f'🎯 候选 {len(cand)} 个(TCP优先, 纯净度降序, 国家次之):')
           for idx, n in enumerate(cand, 1):
-              print(f'   #{idx} {n[2]} {n[3]} 干净值{n[4]:g} {n[0].rsplit(".", 1)[0]}.x:{n[1]}')
+              print(f'   #{idx} {n[2]} {n[3]} 纯净度{n[4]:g} {n[5]} {n[0].rsplit(".", 1)[0]}.x:{n[1]}')
           with open('/tmp/alive_nodes.txt', 'w') as f:
               for n in cand:
                   f.write(f'{n[0]} {n[1]} {n[2]} {n[3]}\n')
