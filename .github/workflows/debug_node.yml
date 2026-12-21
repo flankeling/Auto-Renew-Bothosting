@@ -2,19 +2,6 @@ name: Debug Node
 
 on:
   workflow_dispatch:
-    inputs:
-      node_ip:
-        description: '节点 IP'
-        required: true
-        default: '124.18.19.89'
-      node_port:
-        description: '端口'
-        required: true
-        default: '1598'
-      proto:
-        description: 'tcp 或 udp'
-        required: true
-        default: 'tcp'
 
 jobs:
   debug:
@@ -31,43 +18,35 @@ jobs:
             sudo chmod 600 /dev/net/tun
           fi
 
-      - name: 🔬 单节点连接测试
+      - name: 🔬 多节点认证对比
         env:
           OVPN_URL: ${{ secrets.OVPN_URL }}
-          NODE_IP: ${{ github.event.inputs.node_ip }}
-          NODE_PORT: ${{ github.event.inputs.node_port }}
-          PROTO: ${{ github.event.inputs.proto }}
         run: |
           curl -fsSL "$OVPN_URL" -o /tmp/base.ovpn
           printf '%s\n%s\n' "$OVPN_USER" "$OVPN_PASS" > /tmp/auth.txt
           chmod 600 /tmp/auth.txt
-          sed -e "s|^proto .*|proto $PROTO|" \
-              -e "s|^remote .*|remote $NODE_IP $NODE_PORT|" \
-              -e 's|^auth-user-pass$|auth-user-pass /tmp/auth.txt|' \
-              /tmp/base.ovpn > /tmp/test.ovpn
-          echo 'redirect-gateway def1' >> /tmp/test.ovpn
-          echo 'verb 5' >> /tmp/test.ovpn
           echo "=== 配置关键行 ==="
-          grep -E '^(client|dev |proto |remote |auth-user-pass|redirect-gateway|cipher|auth |verb)' /tmp/test.ovpn
-          echo "=== TCP 端口连通性 ==="
-          if [ "$PROTO" = "tcp" ]; then
-            timeout 8 bash -c "</dev/tcp/$NODE_IP/$NODE_PORT" && echo "TCP 可连" || echo "TCP 不可连"
-          else
-            echo "UDP 不做 TCP 探测"
-          fi
-          echo "=== DNS 解析 ==="
-          getent hosts "$NODE_IP" || true
-          echo "=== 原始出口 IP ==="
-          curl -s --max-time 10 https://api.ip.sb/ip || true
-          echo "=== 启动 OpenVPN ==="
-          sudo openvpn --config /tmp/test.ovpn --dev tun0 --script-security 2 --log /tmp/dbg.log --daemon
-          sleep 25
-          echo "=== tun0 状态 ==="
-          ip addr show tun0 2>&1 || true
-          echo "=== openvpn 进程 ==="
-          pgrep -a openvpn || true
-          echo "=== 连接后出口 IP ==="
-          curl -s --max-time 10 https://api.ip.sb/ip || echo "获取失败"
-          echo "=== OpenVPN 完整日志 ==="
-          sudo cat /tmp/dbg.log
-          sudo pkill -x openvpn || true
+          grep -E '^(client|dev |proto |remote |auth-user-pass|cipher|auth )' /tmp/base.ovpn
+          echo "=== 内嵌证书检查 ==="
+          grep -c -E '<cert>|<key>|<ca>' /tmp/base.ovpn
+
+          for spec in "124.18.19.89 1598 失败#1" "153.171.20.231 1549 配置原生节点" "125.135.177.245 995 purity88-KR" "61.79.117.82 995 已知成功节点"; do
+            set -- $spec
+            ip=$1; port=$2; label=$3
+            echo ""
+            echo "########## $label  $ip:$port ##########"
+            sed -e "s|^proto .*|proto tcp|" \
+                -e "s|^remote .*|remote $ip $port|" \
+                -e 's|^auth-user-pass$|auth-user-pass /tmp/auth.txt|' \
+                /tmp/base.ovpn > /tmp/test.ovpn
+            echo 'redirect-gateway def1' >> /tmp/test.ovpn
+            sudo openvpn --config /tmp/test.ovpn --dev tun0 --script-security 2 --log /tmp/dbg_$port.log --daemon
+            sleep 10
+            echo "--- 关键结果 ---"
+            sudo grep -E "AUTH_FAILED|PUSH_REPLY|Initialization Sequence Completed|VERIFY OK: depth=0|TLS: Initial packet|TCP connection established|Connection reset|TLS Error" /tmp/dbg_$port.log | tail -12 || true
+            echo "--- 出口 IP ---"
+            curl -s --max-time 8 https://api.ip.sb/ip || echo "获取失败"
+            sudo pkill -x openvpn 2>/dev/null || true
+            sudo ip link delete tun0 2>/dev/null || true
+            sleep 2
+          done
