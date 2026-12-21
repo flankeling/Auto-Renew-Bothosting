@@ -348,7 +348,8 @@ def main():
 
     IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
     PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip() or "http://127.0.0.1:1080"
-    HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true" 
+    HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true"
+    QUIET_COOLDOWN = os.environ.get("QUIET_COOLDOWN", "false").lower() == "true"
 
     sb_kwargs = {"uc": True, "headless": HEADLESS, "locale_code": "en-US"}
 
@@ -432,30 +433,48 @@ def main():
             print("⚠️ 未能提取当前到期日期")
 
         # 寻找外部续期按钮
-        outer_renew_selector = None
-        countdown_text = None
         possible_selectors = [
             'type:button("Renew free plan")',
             'button:contains("Renew free plan")',
             '[class*="btn btn-primary btn-sm"]',
         ]
 
-        for selector in possible_selectors:
+        def detect_renew_state():
+            outer = None
+            countdown = None
+            for selector in possible_selectors:
+                try:
+                    if sb.is_element_visible(selector):
+                        button_text = sb.get_text(selector)
+                        # "Renew in HH:MM:SS" / "Renewal cooldown HH:MM:SS" 都表示冷却中, 时间为距可续期的剩余时长
+                        match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})", button_text, re.I)
+                        if match:
+                            countdown = match.group(1)
+                            print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
+                            break
+                        elif "Renew" in button_text:
+                            outer = selector
+                            print(f"✅ 续期按钮可用: '{button_text}'")
+                            break
+                except Exception:
+                    pass
+            return outer, countdown
+
+        outer_renew_selector, countdown_text = detect_renew_state()
+        # 冷却仅剩不到 20 分钟时, 等到冷却结束后重试一次, 避免每日定时与 24h 冷却擦肩而过
+        if countdown_text and not outer_renew_selector:
             try:
-                if sb.is_element_visible(selector):
-                    button_text = sb.get_text(selector)
-                    # "Renew in HH:MM:SS" / "Renewal cooldown HH:MM:SS" 都表示冷却中, 时间为距可续期的剩余时长
-                    match = re.search(r"(?:Renew in|Renewal cooldown)\s+(\d{1,2}:\d{2}:\d{2})", button_text, re.I)
-                    if match:
-                        countdown_text = match.group(1)
-                        print(f"⏳ 续期冷却中, 未到续期时间: '{button_text}'")
-                        break
-                    elif "Renew" in button_text:
-                        outer_renew_selector = selector
-                        print(f"✅ 续期按钮可用: '{button_text}'")
-                        break
+                h, m, sec = [int(x) for x in countdown_text.split(':')]
+                remain = h * 3600 + m * 60 + sec
+                if 0 < remain <= 20 * 60:
+                    print(f"⏳ 冷却仅剩 {countdown_text}, 等待结束后重试")
+                    time.sleep(remain + 30)
+                    sb.refresh()
+                    sb.wait_for_ready_state_complete()
+                    sb.sleep(3)
+                    outer_renew_selector, countdown_text = detect_renew_state()
             except Exception as e:
-                pass
+                print(f"⚠️ 冷却等待失败: {e}")
 
         # 点击外部续期按钮等待弹窗
         if outer_renew_selector:
@@ -552,13 +571,14 @@ def main():
             if countdown_text:
                 friendly = format_countdown(countdown_text)
                 print(f"⏳ 未到续期时间，倒计时: {countdown_text} ({friendly})")
-                send_telegram_message(
-                    format_notification(
-                        "⏳ 未到续期时间",
-                        extra=f"⏱️ 可续期时间: {friendly}后",
-                        expiry_date=current_expiry or "（未获取到）"
+                if not QUIET_COOLDOWN:
+                    send_telegram_message(
+                        format_notification(
+                            "⏳ 未到续期时间",
+                            extra=f"⏱️ 可续期时间: {friendly}后",
+                            expiry_date=current_expiry or "（未获取到）"
+                        )
                     )
-                )
             else:
                 print("ℹ️ 未找到续期按钮或倒计时，状态未知")
                 send_telegram_message(

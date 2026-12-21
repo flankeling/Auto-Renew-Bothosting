@@ -2,7 +2,7 @@ name: Auto Renew Bot-hosting
 
 on:
   schedule:
-    - cron: '00 22 */2 * *' # 北京时间每两天 06:00，请根据服务到期时间调整
+    - cron: '0 4,16 * * *' # 北京时间每天 12:00 和 00:00
   workflow_dispatch:
 
 jobs:
@@ -142,6 +142,7 @@ jobs:
           PASSWORD: ${{ secrets.PASSWORD }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          QUIET_COOLDOWN: '1'
         run: |
           xvfb-run --auto-servernum python3 app.py
 
