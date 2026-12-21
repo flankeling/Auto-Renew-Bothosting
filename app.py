@@ -23,6 +23,12 @@ def send_telegram_message(message: str):
         return
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     try:
+        # 标记已通知, 供 workflow 失败兜底步骤避免重复发送
+        try:
+            with open("/tmp/tg_notified", "w") as f:
+                f.write("1")
+        except Exception:
+            pass
         requests.post(url, json={"chat_id": TG_CHAT_ID, "text": message}, timeout=10)
         print("✅ Telegram 通知已发送")
     except Exception as e:
@@ -349,7 +355,6 @@ def main():
     IS_PROXY = os.environ.get("IS_PROXY", "false").lower() == "true"
     PROXY_SERVER = os.environ.get("PROXY_SERVER", "").strip() or "http://127.0.0.1:1080"
     HEADLESS = os.environ.get("HEADLESS", "false").lower() == "true"
-    QUIET_COOLDOWN = os.environ.get("QUIET_COOLDOWN", "false").lower() == "true"
 
     sb_kwargs = {"uc": True, "headless": HEADLESS, "locale_code": "en-US"}
 
@@ -571,14 +576,13 @@ def main():
             if countdown_text:
                 friendly = format_countdown(countdown_text)
                 print(f"⏳ 未到续期时间，倒计时: {countdown_text} ({friendly})")
-                if not QUIET_COOLDOWN:
-                    send_telegram_message(
-                        format_notification(
-                            "⏳ 未到续期时间",
-                            extra=f"⏱️ 可续期时间: {friendly}后",
-                            expiry_date=current_expiry or "（未获取到）"
-                        )
+                send_telegram_message(
+                    format_notification(
+                        "⏳ 未到续期时间",
+                        extra=f"⏱️ 可续期时间: {friendly}后",
+                        expiry_date=current_expiry or "（未获取到）"
                     )
+                )
             else:
                 print("ℹ️ 未找到续期按钮或倒计时，状态未知")
                 send_telegram_message(
