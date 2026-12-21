@@ -23,13 +23,17 @@ def send_telegram_message(message: str):
         return
     url = f"https://api.telegram.org/bot{TG_BOT_TOKEN}/sendMessage"
     try:
-        # 标记已通知, 供 workflow 失败兜底步骤避免重复发送
+        resp = requests.post(url, json={"chat_id": TG_CHAT_ID, "text": message}, timeout=15)
+        resp.raise_for_status()
+        data = resp.json()
+        if not data.get("ok"):
+            raise RuntimeError(f"Telegram 返回失败: {data}")
+        # 确认发送成功后再标记，避免失败时兜底通知被跳过
         try:
             with open("/tmp/tg_notified", "w") as f:
                 f.write("1")
         except Exception:
             pass
-        requests.post(url, json={"chat_id": TG_CHAT_ID, "text": message}, timeout=10)
         print("✅ Telegram 通知已发送")
     except Exception as e:
         print(f"❌ Telegram 发送失败: {e}")
